@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/resource-core",
     "crates/resource-platform",
+    "crates/resource-store",
     "crates/resource-cli",
     "crates/resource-ui",
 ]
@@ -10,5 +11,7 @@ members = [
 [workspace.package]
 version = "0.3.0"
 edition = "2021"
+# File::try_lock, which keeps a second recorder from writing the history database.
+rust-version = "1.89"
 authors = ["Visual System Resource Diagnosis Tool Contributors"]
 license = "MIT"

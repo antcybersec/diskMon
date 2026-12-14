@@ -1,10 +1,13 @@
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use libc::{c_int, c_void, pid_t};
+use resource_core::grouping::is_runtime_process;
 use resource_core::{Pid, ProcessInfo, ProcessMetrics, ProcessSnapshot, SystemMetrics};
 
 use crate::traits::{SystemCollector, TelemetryError};
@@ -13,6 +16,20 @@ use super::ffi::*;
 pub struct MacOsCollector {
     /// Mach absolute-time units → nanoseconds (125/3 on Apple Silicon, 1/1 on Intel).
     timebase: (u64, u64),
+    /// Our own user ID: macOS only lets us read the details of our own processes.
+    uid: u32,
+    /// Command lines and working folders, read once per program because they rarely
+    /// change. The start time tells a reused PID apart; the name and path, a process that
+    /// replaced itself with another program (`sh -c "next dev"`).
+    details: Mutex<HashMap<Pid, Details>>,
+}
+
+struct Details {
+    started_us: u64,
+    name: String,
+    exec_path: Option<PathBuf>,
+    command_line: Vec<String>,
+    working_directory: Option<PathBuf>,
 }
 
 impl Default for MacOsCollector {
@@ -26,7 +43,7 @@ impl MacOsCollector {
         let mut info = mach2::mach_time::mach_timebase_info { numer: 1, denom: 1 };
         let ok = unsafe { mach2::mach_time::mach_timebase_info(&mut info) } == 0 && info.denom != 0;
         let timebase = if ok { (info.numer as u64, info.denom as u64) } else { (1, 1) };
-        Self { timebase }
+        Self { timebase, uid: unsafe { libc::getuid() }, details: Mutex::new(HashMap::new()) }
     }
 
     /// CPU times from libproc are in Mach absolute-time units, not nanoseconds.
@@ -57,7 +74,12 @@ impl MacOsCollector {
         Ok(pids.into_iter().filter(|&p| p > 0).map(|p| p as Pid).collect())
     }
 
-    fn fetch_process_snapshot(&self, pid: Pid) -> Option<ProcessSnapshot> {
+    fn fetch_process_snapshot(
+        &self,
+        pid: Pid,
+        details: &mut HashMap<Pid, Details>,
+        args_buf: &mut Vec<u8>,
+    ) -> Option<ProcessSnapshot> {
         let pid_i32 = pid as pid_t;
 
         // 1. Fetch proc_bsdinfo
@@ -145,15 +167,45 @@ impl MacOsCollector {
             )
         };
 
+        let started_us = bsd_info.pbi_start_tvsec.saturating_mul(1_000_000).saturating_add(bsd_info.pbi_start_tvusec);
+        let start_time = (bsd_info.pbi_start_tvsec > 0)
+            .then(|| UNIX_EPOCH + Duration::from_micros(started_us));
+
+        // Grouping uses these to recognise Claude Code, dev servers and MCP servers. Command
+        // lines are only read for runtimes such as node, whose name alone says little.
+        let runtime = is_runtime_process(&name_str, exec_path.as_deref());
+        let (command_line, working_directory) = if self.wants_details(bsd_info.pbi_uid, exec_path.as_deref(), runtime) {
+            let stale = details.get(&pid).is_none_or(|d| {
+                d.started_us != started_us || d.name != name_str || d.exec_path.as_deref() != exec_path.as_deref()
+            });
+            if stale {
+                let command_line = if runtime { read_args(pid, args_buf) } else { Vec::new() };
+                details.insert(
+                    pid,
+                    Details {
+                        started_us,
+                        name: name_str.clone(),
+                        exec_path: exec_path.clone(),
+                        command_line,
+                        working_directory: working_directory(pid),
+                    },
+                );
+            }
+            let d = &details[&pid];
+            (d.command_line.clone(), d.working_directory.clone())
+        } else {
+            (Vec::new(), None)
+        };
+
         let info = ProcessInfo {
             pid,
             ppid: bsd_info.pbi_ppid as Pid,
             name: name_str,
             executable_path: exec_path,
-            command_line: Vec::new(),
-            working_directory: None,
+            command_line,
+            working_directory,
             user_id: bsd_info.pbi_uid,
-            start_time: None,
+            start_time,
         };
 
         let metrics = ProcessMetrics {
@@ -170,6 +222,12 @@ impl MacOsCollector {
         };
 
         Some(ProcessSnapshot { info, metrics })
+    }
+
+    /// Our own processes outside an app bundle (helpers in a bundle are grouped by it), and
+    /// runtimes anywhere: python.org's Python runs from inside `Python.app`.
+    fn wants_details(&self, uid: u32, exec_path: Option<&Path>, runtime: bool) -> bool {
+        uid == self.uid && exec_path.is_some_and(|p| runtime || !p.to_string_lossy().contains(".app/"))
     }
 }
 
@@ -209,6 +267,7 @@ impl SystemCollector for MacOsCollector {
             swap_used: swap.xsu_used,
             swap_total: swap.xsu_total,
             memory_pressure_pct: 100.0 - available_level.min(100) as f32,
+            memory_stall_pct: None,
             global_cpu_pct: 0.0,
         })
     }
@@ -216,12 +275,19 @@ impl SystemCollector for MacOsCollector {
     async fn collect_processes(&self) -> Result<HashMap<Pid, ProcessSnapshot>, TelemetryError> {
         let pids = self.list_pids()?;
         let mut map = HashMap::new();
+        let mut details = self
+            .details
+            .lock()
+            .map_err(|_| TelemetryError::OsError("process details cache poisoned".into()))?;
+        // Allocated on first use, so passes with no new processes allocate nothing.
+        let mut args_buf = Vec::new();
 
         for pid in pids {
-            if let Some(snap) = self.fetch_process_snapshot(pid) {
+            if let Some(snap) = self.fetch_process_snapshot(pid, &mut details, &mut args_buf) {
                 map.insert(pid, snap);
             }
         }
+        details.retain(|pid, _| map.contains_key(pid));
 
         Ok(map)
     }
@@ -241,4 +307,75 @@ fn sysctl_value<T: Copy>(name: &std::ffi::CStr) -> Option<T> {
         )
     };
     (rc == 0 && size == mem::size_of::<T>()).then_some(value)
+}
+
+/// The process's arguments via `KERN_PROCARGS2`, or nothing if macOS won't tell us.
+fn read_args(pid: Pid, buf: &mut Vec<u8>) -> Vec<String> {
+    if buf.is_empty() {
+        let argmax: c_int = sysctl_value(c"kern.argmax").unwrap_or(1 << 20);
+        buf.resize(argmax.max(4096) as usize, 0);
+    }
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as c_int];
+    let mut size = buf.len();
+    let rc = unsafe {
+        libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, buf.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0)
+    };
+    if rc != 0 {
+        return Vec::new();
+    }
+    parse_procargs2(&buf[..size.min(buf.len())])
+}
+
+/// `KERN_PROCARGS2` layout: `argc` (i32), the executable path, NUL padding, then `argc`
+/// NUL-terminated arguments followed by the environment, which we never read.
+fn parse_procargs2(data: &[u8]) -> Vec<String> {
+    const MAX_ARGS: usize = 4096;
+    let Some((argc, rest)) = data.split_first_chunk::<4>() else {
+        return Vec::new();
+    };
+    let argc = i32::from_ne_bytes(*argc).clamp(0, MAX_ARGS as i32) as usize;
+    let after_exec = rest.iter().position(|&b| b == 0).map_or(&[][..], |end| &rest[end..]);
+    let args_start = after_exec.iter().position(|&b| b != 0).unwrap_or(after_exec.len());
+    after_exec[args_start..]
+        .split(|&b| b == 0)
+        .take(argc)
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        .collect()
+}
+
+/// The process's current working folder.
+fn working_directory(pid: Pid) -> Option<PathBuf> {
+    let mut info: proc_vnodepathinfo = unsafe { mem::zeroed() };
+    let size = mem::size_of::<proc_vnodepathinfo>() as c_int;
+    let written = unsafe {
+        proc_pidinfo(pid as pid_t, PROC_PIDVNODEPATHINFO, 0, &mut info as *mut _ as *mut c_void, size)
+    };
+    if written != size {
+        return None;
+    }
+    let path = CStr::from_bytes_until_nul(&info.pvi_cdir.vip_path).ok()?.to_string_lossy().into_owned();
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn procargs2_skips_the_executable_path_and_environment() {
+        let mut data = 2i32.to_ne_bytes().to_vec();
+        data.extend_from_slice(b"/usr/local/bin/node\0\0\0\0node\0/work/shop/node_modules/.bin/next\0SECRET=1\0");
+        assert_eq!(parse_procargs2(&data), ["node", "/work/shop/node_modules/.bin/next"]);
+        assert!(parse_procargs2(&[1, 0]).is_empty());
+        assert!(parse_procargs2(&(-3i32).to_ne_bytes()).is_empty());
+    }
+
+    #[test]
+    fn reads_our_own_command_line_and_working_folder() {
+        let me = std::process::id();
+        let mut buf = Vec::new();
+        let args = read_args(me, &mut buf);
+        assert!(!args.is_empty(), "our own arguments are readable");
+        assert_eq!(working_directory(me), std::env::current_dir().ok());
+    }
 }

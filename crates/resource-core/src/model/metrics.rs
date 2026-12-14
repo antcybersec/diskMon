@@ -36,6 +36,10 @@ pub struct SystemMetrics {
     pub swap_total: u64,
     /// Global memory pressure percentage (0.0 to 100.0)
     pub memory_pressure_pct: f32,
+    /// Share of the last 10 seconds in which at least one task was stalled waiting for
+    /// memory (Linux PSI `some avg10`, 0.0 to 100.0). `None` where the OS doesn't report it.
+    #[serde(default)]
+    pub memory_stall_pct: Option<f32>,
     /// Global CPU utilization percentage (0.0 to 100.0)
     pub global_cpu_pct: f32,
 }

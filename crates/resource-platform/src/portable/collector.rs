@@ -29,7 +29,9 @@ impl SysinfoCollector {
             .with_cpu()
             .with_disk_usage()
             .with_exe(UpdateKind::OnlyIfNotSet)
-            .with_cmd(UpdateKind::OnlyIfNotSet);
+            .with_cmd(UpdateKind::OnlyIfNotSet)
+            // Grouping uses the working folder to tell projects apart.
+            .with_cwd(UpdateKind::OnlyIfNotSet);
         // Linux exposes each thread as a task, which gives us a thread count.
         if cfg!(target_os = "linux") {
             kind.with_tasks().with_user(UpdateKind::OnlyIfNotSet)
@@ -75,6 +77,7 @@ impl SystemCollector for SysinfoCollector {
             } else {
                 0.0
             },
+            memory_stall_pct: memory_stall_pct(),
             global_cpu_pct: sys.global_cpu_usage(),
         })
     }
@@ -104,7 +107,7 @@ impl SystemCollector for SysinfoCollector {
                     name: if name.is_empty() { format!("PID {}", pid) } else { name },
                     executable_path: p.exe().map(|e| e.to_path_buf()),
                     command_line: p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect(),
-                    working_directory: None,
+                    working_directory: p.cwd().map(|d| d.to_path_buf()),
                     user_id: user_id(p),
                     start_time: Some(UNIX_EPOCH + Duration::from_secs(p.start_time())),
                 };
@@ -128,6 +131,17 @@ impl SystemCollector for SysinfoCollector {
 
         Ok(map)
     }
+}
+
+/// Real memory pressure: how much of the last 10 s tasks spent waiting for memory.
+#[cfg(target_os = "linux")]
+fn memory_stall_pct() -> Option<f32> {
+    std::fs::read_to_string("/proc/pressure/memory").ok().as_deref().and_then(crate::psi::some_avg10)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn memory_stall_pct() -> Option<f32> {
+    None
 }
 
 /// Numeric owner of the process on Linux; Windows SIDs don't map to a number, so 0 there.

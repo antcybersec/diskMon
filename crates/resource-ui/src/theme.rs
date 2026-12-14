@@ -18,11 +18,15 @@ pub const TEAL: Color32 = Color32::from_rgb(0x4f, 0xbf, 0xae);
 pub const ROSE: Color32 = Color32::from_rgb(0xea, 0x8a, 0xb3);
 pub const SLATE: Color32 = Color32::from_rgb(0x7d, 0x79, 0x73);
 pub const SUCCESS: Color32 = Color32::from_rgb(0x5f, 0xc8, 0x8f);
+pub const CYAN: Color32 = Color32::from_rgb(0x5e, 0xc4, 0xe6);
+pub const LEMON: Color32 = Color32::from_rgb(0xe3, 0xd4, 0x5f);
 
 /// Categories in legend order.
-pub const CATEGORIES: [GroupCategory; 9] = [
+pub const CATEGORIES: [GroupCategory; 11] = [
     GroupCategory::Browser,
     GroupCategory::Ide,
+    GroupCategory::AiTool,
+    GroupCategory::DevServer,
     GroupCategory::LanguageServer,
     GroupCategory::BuildSystem,
     GroupCategory::ContainerRuntime,
@@ -41,6 +45,8 @@ pub fn category_color(category: &GroupCategory) -> Color32 {
         GroupCategory::ContainerRuntime => TEAL,
         GroupCategory::Database => Color32::from_rgb(0x9c, 0xc8, 0x5a),
         GroupCategory::LocalLlm => ROSE,
+        GroupCategory::AiTool => CYAN,
+        GroupCategory::DevServer => LEMON,
         GroupCategory::SystemDaemon => SLATE,
         GroupCategory::UserApplication | GroupCategory::Unclassified => ACCENT,
     }
@@ -55,6 +61,8 @@ pub fn category_name(category: &GroupCategory) -> &'static str {
         GroupCategory::ContainerRuntime => "Containers",
         GroupCategory::Database => "Databases",
         GroupCategory::LocalLlm => "Local AI",
+        GroupCategory::AiTool => "AI agents",
+        GroupCategory::DevServer => "Dev servers",
         GroupCategory::SystemDaemon => "System",
         GroupCategory::UserApplication | GroupCategory::Unclassified => "Apps",
     }

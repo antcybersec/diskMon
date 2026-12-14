@@ -1,0 +1,325 @@
+# diskMon's built-in grouping rules.
+#
+# Rules are checked top to bottom and the first match wins, so specific rules come
+# before general ones (Xcode before VS Code, Next.js before plain Node.js).
+# Your own rules go in groups.toml in diskMon's config folder (see the README) and are
+# checked before these, so they can also override them.
+#
+# Every rule needs a key, a name, a category and at least one matcher. All matching is
+# case-insensitive:
+#   names        part of the process name                  names = ["chrome"]
+#   exact_names  the whole process name, without ".exe"    exact_names = ["java"]
+#   paths        part of the executable's path             paths = ["/zed.app/"]
+#   args         part of the command line. Only checked for runtimes such as node,
+#                python, java, bun, deno and ruby, whose name alone says little.
+# Options:
+#   by_project = true  one group per project folder, e.g. "Next.js · shop"
+#   children = true    unrecognised child processes (shells, esbuild) join this group
+#   after_apps = true  checked after app bundles, so a runtime shipped inside an app
+#                      (Android Studio's Java) stays with that app
+#
+# Categories: Browser, Ide, LanguageServer, ContainerRuntime, Database, LocalLlm,
+# AiTool, DevServer, BuildSystem, SystemDaemon, UserApplication.
+
+# diskMon itself. A rule of its own means a parent such as Claude Code never adopts it.
+[[group]]
+key = "diskmon"
+name = "diskMon"
+category = "UserApplication"
+exact_names = ["diskmon", "diskmon-windows-x64", "resource-ui", "resource-cli"]
+paths = ["/diskmon.app/"]
+
+# Browsers
+[[group]]
+key = "brave"
+name = "Brave Browser"
+category = "Browser"
+names = ["brave"]
+paths = ["brave"]
+
+[[group]]
+key = "chrome"
+name = "Google Chrome"
+category = "Browser"
+names = ["chrome"]
+paths = ["chrome"]
+
+[[group]]
+key = "firefox"
+name = "Mozilla Firefox"
+category = "Browser"
+names = ["firefox"]
+paths = ["firefox"]
+
+[[group]]
+key = "edge"
+name = "Microsoft Edge"
+category = "Browser"
+names = ["msedge"]
+paths = ["microsoft edge"]
+
+[[group]]
+key = "arc"
+name = "Arc"
+category = "Browser"
+paths = ["/arc.app/"]
+
+[[group]]
+key = "safari"
+name = "Safari & WebKit"
+category = "Browser"
+names = ["safari", "com.apple.webkit"]
+paths = ["/safari.app/"]
+
+# IDEs
+[[group]]
+key = "antigravity"
+name = "Antigravity IDE"
+category = "Ide"
+names = ["antigravity"]
+paths = ["antigravity"]
+
+[[group]]
+key = "cursor"
+name = "Cursor"
+category = "Ide"
+paths = ["/cursor.app/", '\cursor\']
+
+[[group]]
+key = "zed"
+name = "Zed"
+category = "Ide"
+paths = ["/zed.app/"]
+
+[[group]]
+key = "xcode"
+name = "Xcode"
+category = "Ide"
+names = ["xcode"]
+paths = ["/xcode.app/"]
+
+[[group]]
+key = "jetbrains"
+name = "JetBrains IDE"
+category = "Ide"
+names = ["idea", "pycharm", "webstorm", "goland", "rustrover", "clion"]
+paths = ["jetbrains"]
+args = ["com.intellij."]
+
+[[group]]
+key = "vscode"
+name = "VS Code IDE"
+category = "Ide"
+names = ["code helper"]
+exact_names = ["code", "code-insiders", "code-oss"]
+paths = ["vscode", "visual studio code", "microsoft vs code", "/usr/share/code/", "/usr/share/code-oss/"]
+
+# AI coding agents. The desktop apps (Claude.app, Codex.app) are grouped by their bundle.
+[[group]]
+key = "claude_code"
+name = "Claude Code"
+category = "AiTool"
+paths = ["/claude/versions/", '\claude\versions\', "/caskroom/claude-code/"]
+args = ["@anthropic-ai/claude-code"]
+by_project = true
+children = true
+
+[[group]]
+key = "codex"
+name = "Codex"
+category = "AiTool"
+paths = ["@openai/codex", '@openai\codex', "/caskroom/codex/", "/cellar/codex/", "/.cargo/bin/codex", '\.cargo\bin\codex']
+args = ["@openai/codex"]
+by_project = true
+children = true
+
+# Language servers
+[[group]]
+key = "gopls"
+name = "Go Language Server (gopls)"
+category = "LanguageServer"
+names = ["gopls"]
+paths = ["gopls"]
+
+[[group]]
+key = "rust_analyzer"
+name = "Rust Analyzer"
+category = "LanguageServer"
+names = ["rust-analyzer"]
+paths = ["rust-analyzer"]
+
+[[group]]
+key = "tsserver"
+name = "TypeScript Language Server"
+category = "LanguageServer"
+names = ["tsserver", "typescript-language-server"]
+paths = ["tsserver"]
+args = ["tsserver", "typescript-language-server"]
+
+[[group]]
+key = "pyright"
+name = "Pyright"
+category = "LanguageServer"
+names = ["pyright"]
+paths = ["pyright"]
+args = ["pyright"]
+
+[[group]]
+key = "jdtls"
+name = "Java Language Server (jdtls)"
+category = "LanguageServer"
+args = ["org.eclipse.jdt.ls", "jdtls"]
+
+[[group]]
+key = "clangd"
+name = "clangd"
+category = "LanguageServer"
+names = ["clangd"]
+
+[[group]]
+key = "sourcekit"
+name = "SourceKit LSP"
+category = "LanguageServer"
+names = ["sourcekit"]
+
+# Containers and virtual machines
+[[group]]
+key = "docker"
+name = "Docker Container Runtime"
+category = "ContainerRuntime"
+names = ["docker", "containerd", "com.docker"]
+paths = ["docker"]
+
+[[group]]
+key = "orbstack"
+name = "OrbStack"
+category = "ContainerRuntime"
+names = ["orbstack"]
+paths = ["orbstack"]
+
+[[group]]
+key = "wsl"
+name = "WSL"
+category = "ContainerRuntime"
+names = ["vmmem", "wslhost", "wslservice", "wslrelay"]
+exact_names = ["wsl"]
+
+# Local AI models
+[[group]]
+key = "ollama"
+name = "Ollama Local LLM"
+category = "LocalLlm"
+names = ["ollama"]
+paths = ["ollama"]
+
+[[group]]
+key = "lmstudio"
+name = "LM Studio"
+category = "LocalLlm"
+names = ["lm studio", "lmstudio"]
+paths = ["lm studio"]
+
+[[group]]
+key = "llamacpp"
+name = "llama.cpp"
+category = "LocalLlm"
+names = ["llama-server", "llama-cli"]
+
+# Databases
+[[group]]
+key = "postgres"
+name = "PostgreSQL"
+category = "Database"
+names = ["postgres"]
+
+[[group]]
+key = "mysql"
+name = "MySQL"
+category = "Database"
+names = ["mysqld"]
+
+[[group]]
+key = "redis"
+name = "Redis"
+category = "Database"
+names = ["redis-server"]
+
+[[group]]
+key = "mongodb"
+name = "MongoDB"
+category = "Database"
+names = ["mongod"]
+
+# Builds
+[[group]]
+key = "rust_build"
+name = "Rust Builds (cargo/rustc)"
+category = "BuildSystem"
+names = ["cargo", "rustc"]
+
+[[group]]
+key = "clang"
+name = "C/C++ Compilers"
+category = "BuildSystem"
+names = ["clang", "cc1plus", "cl.exe"]
+
+[[group]]
+key = "swift_build"
+name = "Swift Compiler"
+category = "BuildSystem"
+names = ["swift-frontend", "swift-build"]
+
+[[group]]
+key = "gradle"
+name = "Gradle"
+category = "BuildSystem"
+names = ["gradle"]
+paths = ["gradle"]
+args = ["org.gradle.", "kotlincompiledaemon", "kotlin-daemon"]
+
+[[group]]
+key = "maven"
+name = "Maven"
+category = "BuildSystem"
+args = ["org.codehaus.plexus.classworlds"]
+
+# Dev servers and runtimes, most specific first
+[[group]]
+key = "nextjs"
+name = "Next.js"
+category = "DevServer"
+args = ["/next/dist/", '\next\dist\', "next-server", "/.bin/next", '\.bin\next']
+by_project = true
+children = true
+
+[[group]]
+key = "vite"
+name = "Vite"
+category = "DevServer"
+args = ["/vite/bin/", '\vite\bin\', "/.bin/vite", '\.bin\vite']
+by_project = true
+children = true
+
+# MCP servers come after the dev servers: their needles are broad, and a project
+# folder such as "my-mcp-app" shouldn't turn a Vite server into an MCP server.
+[[group]]
+key = "mcp"
+name = "MCP Servers"
+category = "AiTool"
+args = ["@modelcontextprotocol/", "mcp-server", "mcp_server", "server-mcp", "-mcp", "_mcp", "mcp-", "/mcp"]
+
+[[group]]
+key = "jvm"
+name = "Java (JVM)"
+category = "UserApplication"
+exact_names = ["java", "javaw"]
+after_apps = true
+
+[[group]]
+key = "node"
+name = "Node.js"
+category = "DevServer"
+exact_names = ["node", "bun", "deno"]
+by_project = true
+children = true
+after_apps = true

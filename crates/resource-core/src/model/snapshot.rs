@@ -12,6 +12,10 @@ pub enum GroupCategory {
     ContainerRuntime,
     Database,
     LocalLlm,
+    /// AI coding agents and the MCP servers they start (Claude Code, Codex).
+    AiTool,
+    /// Local dev servers and JavaScript runtimes (Next.js, Vite, Node.js).
+    DevServer,
     BuildSystem,
     SystemDaemon,
     UserApplication,

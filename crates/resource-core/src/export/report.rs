@@ -74,6 +74,9 @@ impl ReportExporter {
                 for ev in &alert.evidence {
                     md.push_str(&format!("- {}\n", ev));
                 }
+                if let Some(suggestion) = &alert.suggestion {
+                    md.push_str(&format!("\n**Suggested action**: {}\n", suggestion));
+                }
                 md.push('\n');
             }
         }

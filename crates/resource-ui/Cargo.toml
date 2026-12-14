@@ -3,6 +3,7 @@ name = "resource-ui"
 description = "diskMon: see what is using your computer's memory"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
@@ -12,10 +13,27 @@ tokio = { version = "1.0", features = ["full"] }
 serde_json = "1.0"
 eframe = "0.36"
 dirs = "5.0"
+resource-store = { path = "../resource-store" }
+image = { version = "0.25", default-features = false }
+chrono = "0.4"
+
+# The menu bar icon on macOS and the tray icon on Windows, so diskMon keeps recording
+# with its window closed.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
+
+# To keep App Nap from slowing the recording while the window is closed.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }
 
 # OpenGL works on far more Linux machines (VMs, older GPUs) than Vulkan, which wgpu needs.
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.36", features = ["glow"] }
+# The tray icon on Linux: a StatusNotifierItem over D-Bus in pure Rust, so no GTK.
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+# To tell Wayland, where closing the window quits, from X11.
+raw-window-handle = "0.6"
 
 [package.metadata.deb]
 name = "diskmon"

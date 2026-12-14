@@ -2,6 +2,7 @@
 name = "resource-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
@@ -10,3 +11,5 @@ serde_json = "1.0"
 thiserror = "2.0"
 chrono = "0.4"
 dirs = "5.0"
+# Grouping rules: the built-in set and the user's own groups.toml.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }

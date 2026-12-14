@@ -6,6 +6,7 @@ pub const PROC_PIDTBSDINFO: c_int = 3;
 pub const PROC_PIDTASKINFO: c_int = 4;
 pub const PROC_PIDTASKALLINFO: c_int = 2;
 pub const RUSAGE_INFO_V4: c_int = 4;
+pub const PROC_PIDVNODEPATHINFO: c_int = 9;
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -104,6 +105,25 @@ pub struct proc_taskallinfo {
     pub pbsd: proc_bsdinfo,
     pub ptinfo: proc_taskinfo,
 }
+
+/// `struct vnode_info_path`: a 152-byte `vnode_info` we don't read, then the path.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct vnode_info_path {
+    pub vip_vi: [u8; 152],
+    pub vip_path: [u8; 1024],
+}
+
+/// `struct proc_vnodepathinfo`: the current (working) and root directories.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct proc_vnodepathinfo {
+    pub pvi_cdir: vnode_info_path,
+    pub pvi_rdir: vnode_info_path,
+}
+
+// Sizes from <sys/proc_info.h>; proc_pidinfo rejects a buffer of the wrong size.
+const _: () = assert!(std::mem::size_of::<proc_vnodepathinfo>() == 2352);
 
 extern "C" {
     pub fn proc_listpids(type_: u32, typeinfo: u32, buffer: *mut c_void, buffersize: c_int) -> c_int;

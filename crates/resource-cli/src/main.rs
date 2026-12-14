@@ -1,3 +1,7 @@
+mod bench;
+mod history;
+mod record;
+
 use std::time::{Duration, Instant, SystemTime};
 use resource_core::{
     DiagnosticEngine, GroupingEngine, HistoryStore, Rect, ReportExporter,
@@ -5,8 +9,28 @@ use resource_core::{
 };
 use resource_platform::{NativeCollector, SystemCollector};
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Idle helpers for `bench --spawn` skip the async runtime so they stay tiny.
+    if args.first().map(String::as_str) == Some("__idle") {
+        bench::idle();
+        return Ok(());
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    if args.first().map(String::as_str) == Some("bench") {
+        return runtime.block_on(bench::run(&args[1..]));
+    }
+    if args.first().map(String::as_str) == Some("record") {
+        return runtime.block_on(record::run(&args[1..]));
+    }
+    if args.first().map(String::as_str) == Some("history") {
+        return history::run(&args[1..]);
+    }
+    runtime.block_on(report())
+}
+
+/// One-shot report: the default when run without arguments.
+async fn report() -> Result<(), Box<dyn std::error::Error>> {
     println!("==========================================================================");
     println!("             diskMon: VISUAL SYSTEM RESOURCE DIAGNOSIS TOOL");
     println!("==========================================================================\n");
@@ -34,7 +58,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // 2. Classify into Logical Workload Groups
-    let grouping_engine = GroupingEngine::new();
+    let (grouping_engine, notice) = GroupingEngine::load();
+    if let Some(notice) = notice {
+        eprintln!("{notice}");
+    }
     let workloads = grouping_engine.classify(&processes);
 
     let current_snapshot = SystemSnapshot {
@@ -95,7 +122,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     history.push(current_snapshot.clone());
 
     // 5. Evaluate Rule-Based Diagnostic Engine
-    let diagnostic_engine = DiagnosticEngine::new();
+    let diagnostic_engine = DiagnosticEngine::new().ignoring_pid(std::process::id());
     let alerts = diagnostic_engine.analyze(&history);
 
     println!("\n--------------------------------------------------------------------------");
@@ -109,6 +136,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("   Reason: {}", alert.explanation);
             for ev in &alert.evidence {
                 println!("   • {}", ev);
+            }
+            if let Some(suggestion) = &alert.suggestion {
+                println!("   Try: {}", suggestion);
             }
             println!();
         }

@@ -1,0 +1,18 @@
+[package]
+name = "resource-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+resource-core = { path = "../resource-core" }
+# SQLite compiled in, so no system SQLite is needed on any platform.
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = "1.0"
+serde_json = "1.0"
+thiserror = "2.0"
+dirs = "5.0"
+
+[dev-dependencies]
+tempfile = "3"
