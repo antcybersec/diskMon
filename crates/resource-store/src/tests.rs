@@ -330,13 +330,13 @@ fn never_stores_command_lines_paths_or_working_folders() {
     let path = dir.path().join("history.sqlite3");
     let mut store = Store::open(&path).unwrap();
 
-    let secrets = ["sk-live-TOPSECRET", "/Users/alice", "acme-private", "/opt/private-tools", "server.js"];
+    let secrets = ["sk-live-TOPSECRET", "/Users/alice", "acme-private", "/usr/local/private-tools", "server.js"];
     let process = |pid: u32, cpu_ns: u64| {
         let info = ProcessInfo {
             pid,
             ppid: 1,
             name: "node".into(),
-            executable_path: Some("/opt/private-tools/bin/node".into()),
+            executable_path: Some("/usr/local/private-tools/bin/node".into()),
             command_line: vec!["node".into(), "server.js".into(), "--api-key=sk-live-TOPSECRET".into()],
             working_directory: Some("/Users/alice/acme-private/shop".into()),
             user_id: 501,
