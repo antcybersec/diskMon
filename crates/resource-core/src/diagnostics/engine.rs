@@ -57,12 +57,14 @@ impl DiagnosticEngine {
         let workloads: Vec<&WorkloadGroup> =
             latest.workloads.iter().filter(|w| Some(w.id.as_str()) != ignored).collect();
         let series = footprint_series(&snapshots);
+        let opened = Opened { history_start: snapshots[0].timestamp, now: latest.timestamp, series: &series };
 
         high_memory_share(latest, &workloads, &mut alerts);
-        memory_changes(latest, &workloads, &series, &mut alerts);
+        memory_changes(latest, &workloads, &settled_series(&snapshots, &workloads), &mut alerts);
         memory_pressure(latest, &workloads, &series, &mut alerts);
-        sustained_cpu(&snapshots, &workloads, &mut alerts);
-        process_storm(&snapshots, &workloads, &mut alerts);
+        let settled: Vec<&WorkloadGroup> = workloads.iter().copied().filter(|w| !opened.starting(w)).collect();
+        sustained_cpu(&snapshots, &settled, &mut alerts);
+        process_storm(&snapshots, &settled, &mut alerts);
         alerts
     }
 }
@@ -78,8 +80,15 @@ const SPIKE_MIN_RISE_PCT: f64 = 10.0;
 /// …and a critical one from this share up.
 const SPIKE_CRITICAL_RISE_PCT: f64 = 20.0;
 
-/// Net growth over the history window that raises a growth alert.
-const GROWTH_MIN_BYTES: u64 = 100 * MB;
+/// An app opened while diskMon was watching is left alone this long: loading isn't a
+/// problem. Its growth and spikes count from then on, and its first processes aren't a storm.
+const STARTUP_GRACE: Duration = Duration::from_secs(120);
+/// Growth that isn't a steady climb must reach this much, and this share of RAM, to raise an
+/// alert: opening a few tabs or a document easily adds a few hundred MB.
+const GROWTH_MIN_BYTES: u64 = 500 * MB;
+const GROWTH_MIN_RAM_PCT: f64 = 3.0;
+/// A steady climb is reported from this much: the pattern is the warning sign.
+const STEADY_MIN_BYTES: u64 = 100 * MB;
 const GROWTH_MIN_SECS: f64 = 5.0;
 /// Growth counts as steady when a straight line explains at least this much of it (R²)
 /// over at least this long. A single jump never reaches 0.8: its best R² is 0.75.
@@ -152,6 +161,54 @@ fn footprint_series<'a>(snapshots: &[&'a SystemSnapshot]) -> HashMap<&'a str, Ve
     series
 }
 
+/// Each app's memory for the spike and growth rules, counting only processes that have
+/// finished starting. A process that started less than [`STARTUP_GRACE`] before the history
+/// began, or during it, is given that long to load: it's left out until then, and
+/// afterwards its earlier points take the size it settled at, so loading never looks like
+/// growth. This covers an app being opened as well as new processes joining a running app.
+fn settled_series<'a>(snapshots: &[&SystemSnapshot], workloads: &[&'a WorkloadGroup]) -> HashMap<&'a str, Vec<Point>> {
+    let (Some(first), Some(latest)) = (snapshots.first(), snapshots.last()) else {
+        return HashMap::new();
+    };
+    let footprint = |s: &SystemSnapshot, pid: &Pid| s.processes.get(pid).map_or(0, |p| p.metrics.phys_footprint);
+    let mut series = HashMap::new();
+    for w in workloads {
+        // (pid, when it finished starting, its footprint then)
+        let mut members: Vec<(Pid, SystemTime, u64)> = Vec::new();
+        for pid in &w.member_pids {
+            let Some(process) = latest.processes.get(pid) else { continue };
+            // Without a start time, a process first seen after the history began started then.
+            let started = process.info.start_time.unwrap_or_else(|| {
+                snapshots
+                    .iter()
+                    .find(|s| s.processes.contains_key(pid))
+                    .map(|s| s.timestamp)
+                    .filter(|&seen| seen > first.timestamp)
+                    .unwrap_or(SystemTime::UNIX_EPOCH)
+            });
+            let ready = (started + STARTUP_GRACE).max(first.timestamp);
+            let Some(settled) = snapshots.iter().find(|s| s.timestamp >= ready) else {
+                continue; // Still starting.
+            };
+            members.push((*pid, ready, footprint(settled, pid)));
+        }
+        let Some(from) = members.iter().map(|&(_, ready, _)| ready).min() else { continue };
+        let points = snapshots
+            .iter()
+            .filter(|s| s.timestamp >= from)
+            .map(|s| Point {
+                at: s.timestamp,
+                bytes: members
+                    .iter()
+                    .map(|&(pid, ready, settled)| if s.timestamp < ready { settled } else { footprint(s, &pid) })
+                    .sum(),
+            })
+            .collect();
+        series.insert(w.id.as_str(), points);
+    }
+    series
+}
+
 /// Rule 1: one workload holds a large share of the machine's RAM.
 fn high_memory_share(latest: &SystemSnapshot, workloads: &[&WorkloadGroup], alerts: &mut Vec<DiagnosticAlert>) {
     let total_ram = latest.system_metrics.total_memory;
@@ -185,8 +242,30 @@ fn high_memory_share(latest: &SystemSnapshot, workloads: &[&WorkloadGroup], aler
     }
 }
 
+/// Which apps were opened while diskMon was watching, and when.
+struct Opened<'a> {
+    history_start: SystemTime,
+    now: SystemTime,
+    series: &'a HashMap<&'a str, Vec<Point>>,
+}
+
+impl Opened<'_> {
+    /// When the app first appeared, if that was after the history began; apps already
+    /// running when diskMon started (or woke) have no opening to wait out.
+    fn opened_at(&self, w: &WorkloadGroup) -> Option<SystemTime> {
+        let first = self.series.get(w.id.as_str())?.first()?.at;
+        (first > self.history_start).then_some(first)
+    }
+
+    /// Opened less than [`STARTUP_GRACE`] ago: still loading.
+    fn starting(&self, w: &WorkloadGroup) -> bool {
+        self.opened_at(w).is_some_and(|at| self.now < at + STARTUP_GRACE)
+    }
+}
+
 /// Rule 2: memory that jumped in the last few minutes (spike), climbed at a steady pace
-/// (possible leak), or otherwise grew by more than [`GROWTH_MIN_BYTES`].
+/// (possible leak), or otherwise grew by at least [`GROWTH_MIN_BYTES`] and
+/// [`GROWTH_MIN_RAM_PCT`] of RAM. Measured on [`settled_series`], so loading doesn't count.
 fn memory_changes(
     latest: &SystemSnapshot,
     workloads: &[&WorkloadGroup],
@@ -252,7 +331,7 @@ fn growth(w: &WorkloadGroup, points: &[Point], system: &crate::model::SystemMetr
     let (first, last) = (*points.first()?, *points.last()?);
     let secs = secs_between(first.at, last.at);
     let grew = last.bytes.saturating_sub(first.bytes);
-    if secs < GROWTH_MIN_SECS || grew <= GROWTH_MIN_BYTES {
+    if secs < GROWTH_MIN_SECS || grew <= STEADY_MIN_BYTES {
         return None;
     }
 
@@ -302,7 +381,12 @@ fn growth(w: &WorkloadGroup, points: &[Point], system: &crate::model::SystemMetr
         });
     }
 
-    // Not a steady climb: point at the biggest single jump so the user knows when it happened.
+    // Not a steady climb: only worth an alert when it's a lot.
+    let ram_share = (system.total_memory as f64 * GROWTH_MIN_RAM_PCT / 100.0) as u64;
+    if grew < GROWTH_MIN_BYTES.max(ram_share) {
+        return None;
+    }
+    // Point at the biggest single jump so the user knows when it happened.
     let jump = points
         .windows(2)
         .map(|pair| (pair[1].bytes.saturating_sub(pair[0].bytes), pair[1].at))
@@ -617,7 +701,7 @@ fn clock(at: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ProcessMetrics, SystemMetrics};
+    use crate::model::{ProcessInfo, ProcessMetrics, ProcessSnapshot, SystemMetrics};
 
     const GB: u64 = 1024 * MB;
     const RAM: u64 = 16 * GB;
@@ -640,10 +724,45 @@ mod tests {
 
     /// Like [`history`], with sample `i` taken `secs(i)` seconds after the first.
     fn history_at(samples: usize, secs: impl Fn(usize) -> u64, frame: impl Fn(usize) -> (Vec<WorkloadGroup>, f32)) -> HistoryStore {
+        history_full(samples, secs, |_| None, frame)
+    }
+
+    /// The first sample's time.
+    const T0: u64 = 1_700_000_000;
+
+    /// Like [`history_at`], with each process's start time as the system reports it.
+    fn history_full(
+        samples: usize,
+        secs: impl Fn(usize) -> u64,
+        started: impl Fn(Pid) -> Option<SystemTime>,
+        frame: impl Fn(usize) -> (Vec<WorkloadGroup>, f32),
+    ) -> HistoryStore {
         let mut store = HistoryStore::new(150);
-        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(T0);
         for i in 0..samples {
             let (workloads, pressure) = frame(i);
+            // Every member process is listed, as the collector would.
+            // Each workload's memory is held by its first member.
+            let processes = workloads
+                .iter()
+                .flat_map(|w| {
+                    let held = w.aggregated_metrics.phys_footprint;
+                    w.member_pids.iter().enumerate().map(move |(i, &pid)| (pid, if i == 0 { held } else { 0 }))
+                })
+                .map(|(pid, footprint)| {
+                    let info = ProcessInfo {
+                        pid,
+                        ppid: 1,
+                        name: String::new(),
+                        executable_path: None,
+                        command_line: Vec::new(),
+                        working_directory: None,
+                        user_id: 501,
+                        start_time: started(pid),
+                    };
+                    (pid, ProcessSnapshot { info, metrics: ProcessMetrics { phys_footprint: footprint, ..Default::default() } })
+                })
+                .collect();
             store.push(SystemSnapshot {
                 timestamp: t0 + Duration::from_secs(secs(i)),
                 system_metrics: SystemMetrics {
@@ -652,7 +771,7 @@ mod tests {
                     memory_pressure_pct: pressure,
                     ..Default::default()
                 },
-                processes: HashMap::new(),
+                processes,
                 workloads,
             });
         }
@@ -680,10 +799,12 @@ mod tests {
 
     #[test]
     fn a_process_storm_keeps_its_title_as_the_count_changes() {
-        // The test snapshots list no processes, so every member pid counts as new.
-        let storm = |pids: usize| {
-            let pids: Vec<Pid> = (1..=pids as Pid).collect();
-            let store = history(12, |_| (vec![workload("cargo", GroupCategory::BuildSystem, &pids, 100 * MB)], 10.0));
+        // cargo runs with one process, then starts `new` more in the last sample.
+        let storm = |new: Pid| {
+            let store = history(12, |i| {
+                let pids: Vec<Pid> = if i < 11 { vec![1] } else { (1..=new + 1).collect() };
+                (vec![workload("cargo", GroupCategory::BuildSystem, &pids, 100 * MB)], 10.0)
+            });
             let alerts = DiagnosticEngine::new().analyze(&store);
             alerts.into_iter().find(|a| a.title.starts_with("Process Storm")).expect("storm alert")
         };
@@ -718,15 +839,142 @@ mod tests {
         assert!(suggestion.contains("still available"), "{suggestion}");
     }
 
+    /// "slack" opens at sample `opens` with 40 processes, loads from 50 MB by `step` a sample
+    /// for 20 s and then stays there, plus `later` bytes from sample `later_from` on. "chrome"
+    /// runs throughout at 1 GB.
+    fn opening_by(samples: usize, opens: usize, step: u64, later_from: usize, later: u64) -> Vec<DiagnosticAlert> {
+        let pids: Vec<Pid> = (100..140).collect();
+        let store = history(samples, |i| {
+            let mut workloads = vec![workload("chrome", GroupCategory::Browser, &[1], GB)];
+            if i >= opens {
+                let loaded = (i - opens).min(10) as u64;
+                let extra = if i >= later_from { later } else { 0 };
+                workloads.push(workload("slack", GroupCategory::UserApplication, &pids, 50 * MB + step * loaded + extra));
+            }
+            (workloads, 30.0)
+        });
+        DiagnosticEngine::new().analyze(&store)
+    }
+
+    /// An app that loads 400 MB.
+    fn opening(samples: usize, opens: usize, later_from: usize, later: u64) -> Vec<DiagnosticAlert> {
+        opening_by(samples, opens, 40 * MB, later_from, later)
+    }
+
     #[test]
-    fn a_single_jump_is_growth_but_not_steady() {
+    fn opening_a_big_app_is_not_a_spike_or_growth() {
+        // Loads 2 GB in 20 s: 12% of RAM, enough for a spike or growth if it had been running.
+        for samples in [130, 190] {
+            let alerts = opening_by(samples, 100, 200 * MB, usize::MAX, 0);
+            assert!(alerts.is_empty(), "{:?}", titles(&alerts));
+        }
+    }
+
+    /// "xcode" runs a 30 MB helper (pid 1) throughout; at sample 100 its main process (pid 2)
+    /// starts and loads 600 MB over 20 s, plus `later` from sample `later_from` on.
+    fn joining(samples: usize, later_from: usize, later: u64) -> Vec<DiagnosticAlert> {
+        let store = history(samples, |i| {
+            let w = if i < 100 {
+                workload("xcode", GroupCategory::Ide, &[1], 30 * MB)
+            } else {
+                let loaded = (i - 100).min(10) as u64;
+                let extra = if i >= later_from { later } else { 0 };
+                // The first member holds the memory: the new main process.
+                workload("xcode", GroupCategory::Ide, &[2, 1], 30 * MB + 60 * MB * loaded + extra)
+            };
+            (vec![w], 30.0)
+        });
+        DiagnosticEngine::new().analyze(&store)
+    }
+
+    #[test]
+    fn opening_an_app_whose_helper_was_running_is_not_an_alert() {
+        for samples in [110, 130, 190] {
+            let alerts = joining(samples, usize::MAX, 0);
+            assert!(alerts.is_empty(), "{samples}: {:?}", titles(&alerts));
+        }
+        let alerts = joining(200, 175, 800 * MB);
+        assert!(titles(&alerts).contains(&"Memory Growth: xcode"), "{:?}", titles(&alerts));
+    }
+
+    #[test]
+    fn an_app_opened_just_before_diskmon_started_still_gets_its_grace() {
+        // "slack" (pid 5) loads from 100 MB to 1.1 GB over the first 20 s of the history.
+        let alerts = |started_secs_before: u64| {
+            let started = SystemTime::UNIX_EPOCH + Duration::from_secs(T0 - started_secs_before);
+            let store = history_full(
+                90,
+                |i| 2 * i as u64,
+                |pid| (pid == 5).then_some(started),
+                |i| (vec![workload("slack", GroupCategory::UserApplication, &[5], 100 * MB + 100 * MB * i.min(10) as u64)], 30.0),
+            );
+            DiagnosticEngine::new().analyze(&store)
+        };
+        // Started 10 s before diskMon: still loading.
+        assert!(alerts(10).is_empty(), "{:?}", titles(&alerts(10)));
+        // Running for an hour already: the growth is real.
+        assert!(titles(&alerts(3600)).contains(&"Memory Growth: slack"), "{:?}", titles(&alerts(3600)));
+    }
+
+    #[test]
+    fn a_leak_that_starts_after_loading_is_flagged_as_steady() {
+        // pid 2 joins "xcode" at sample 5 and loads 600 MB; from sample 65, when its grace
+        // ends, it climbs 5 MB every 2 s: 420 MB in all, too little for plain growth, so
+        // only the steady climb can raise this.
+        let store = history(150, |i| {
+            let w = if i < 5 {
+                workload("xcode", GroupCategory::Ide, &[1], 30 * MB)
+            } else {
+                let loaded = 60 * MB * (i - 5).min(10) as u64;
+                let leak = 5 * MB * i.saturating_sub(65) as u64;
+                workload("xcode", GroupCategory::Ide, &[2, 1], 30 * MB + loaded + leak)
+            };
+            (vec![w], 30.0)
+        });
+        let alerts = DiagnosticEngine::new().analyze(&store);
+        assert_eq!(titles(&alerts), ["Steady Memory Growth: xcode"]);
+    }
+
+    #[test]
+    fn opening_an_app_is_not_an_alert() {
+        // Opening: 10 s in, with its 40 processes just started.
+        let alerts = opening(105, 100, usize::MAX, 0);
+        assert!(alerts.is_empty(), "{:?}", titles(&alerts));
+        // Just opened: 60 s ago.
+        let alerts = opening(130, 100, usize::MAX, 0);
+        assert!(alerts.is_empty(), "{:?}", titles(&alerts));
+        // Open for 3 minutes, and settled.
+        let alerts = opening(190, 100, usize::MAX, 0);
+        assert!(alerts.is_empty(), "{:?}", titles(&alerts));
+    }
+
+    #[test]
+    fn an_opened_app_that_keeps_growing_is_still_flagged() {
+        // Opened at sample 100, then another 800 MB once it had settled.
+        let alerts = opening(200, 100, 175, 800 * MB);
+        assert!(titles(&alerts).contains(&"Memory Growth: slack"), "{:?}", titles(&alerts));
+    }
+
+    #[test]
+    fn a_running_app_growing_a_little_is_not_an_alert() {
+        // A few new tabs: +300 MB on a 16 GB machine.
         let store = history(60, |i| {
             let bytes = if i < 40 { GB } else { GB + 300 * MB };
             (vec![workload("app", GroupCategory::UserApplication, &[1], bytes)], 10.0)
         });
         let alerts = DiagnosticEngine::new().analyze(&store);
+        assert!(alerts.is_empty(), "{:?}", titles(&alerts));
+    }
+
+    #[test]
+    fn a_single_jump_is_growth_but_not_steady() {
+        let store = history(60, |i| {
+            let bytes = if i < 40 { GB } else { GB + 600 * MB };
+            (vec![workload("app", GroupCategory::UserApplication, &[1], bytes)], 10.0)
+        });
+        let alerts = DiagnosticEngine::new().analyze(&store);
         let alert = alerts.iter().find(|a| a.title == "Memory Growth: app").expect("growth alert");
-        assert!(alert.evidence.iter().any(|e| e.starts_with("Biggest Jump: +300 MB")), "{:?}", alert.evidence);
+        assert!(alert.evidence.iter().any(|e| e.starts_with("Biggest Jump: +600 MB")), "{:?}", alert.evidence);
     }
 
     #[test]

@@ -67,9 +67,11 @@ The apps are not code-signed yet, so your system asks you to confirm the first l
 - **Alerts that say what to do.** Every alert comes with a suggested action:
   - an app using 25% or more of your RAM (critical at 40%);
   - a memory spike: an app's share of RAM rising by 10 points or more within 3 minutes (critical at 20);
-  - steady growth: memory climbing at a steady pace for a minute or more, with its rate and how soon it would use up the memory still available. Other growth of more than 100 MB within 5 minutes is flagged with the time of the biggest jump;
+  - steady growth: memory climbing at a steady pace for a minute or more, with its rate and how soon it would use up the memory still available. Other growth of at least 500 MB (or 3% of RAM, if more) within 5 minutes is flagged with the time of the biggest jump;
   - memory pressure of 75% or more, naming the apps that grew the most (by how much, and since when) and the largest ones. On Linux diskMon also reads real memory pressure from `/proc/pressure/memory` and alerts when tasks spend 10% or more of their time waiting for memory;
   - sustained CPU at a full core or more for about 30 seconds, and 30 or more new processes in about 20 seconds.
+
+  Loading isn't a problem: a process that just started, whether it opens an app or joins one already running, gets 2 minutes to load before its memory counts towards a spike or growth, and an app you just opened isn't checked for CPU or new processes for those 2 minutes either. The share of RAM and memory pressure alerts still apply straight away.
 - **Worth a look.** A short list of the apps most worth checking right now, with the reason.
 - **Memory meter.** Used, cached and free memory, swap and memory pressure; on macOS also wired and compressed memory, and on Linux memory stalls.
 - **Its own cost, on show.** The footer shows diskMon's own CPU and memory, measured like every other app. See [Overhead](#overhead).
