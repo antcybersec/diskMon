@@ -473,12 +473,12 @@ mod tests {
             dev(100, 1, "2.1.346", "/Users/me/.local/share/claude/versions/2.1.346", &[], Some("/Users/me/work/diskMon")),
             dev(101, 1, "2.1.346", "/Users/me/.local/share/claude/versions/2.1.346", &[], Some(home)),
             // npm-installed Claude Code runs under node.
-            dev(102, 1, "node", "/opt/homebrew/bin/node", &["node", "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"], Some("/Users/me/work/shop")),
-            dev(103, 1, "codex", "/opt/homebrew/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/codex/codex", &[], Some("/Users/me/work/shop")),
+            dev(102, 1, "node", "/usr/local/bin/node", &["node", "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js"], Some("/Users/me/work/shop")),
+            dev(103, 1, "codex", "/usr/local/lib/node_modules/@openai/codex/vendor/aarch64-apple-darwin/codex/codex", &[], Some("/Users/me/work/shop")),
             // The desktop apps stay grouped by their bundle.
             proc(104, "Claude", "/Applications/Claude.app/Contents/MacOS/Claude", 100),
             proc(106, "code-oss", "/usr/share/code-oss/code-oss", 100),
-            proc(107, "diskmon-notes", "/opt/homebrew/bin/diskmon-notes", 100),
+            proc(107, "diskmon-notes", "/usr/local/bin/diskmon-notes", 100),
             proc(105, "Code Helper (Renderer)", "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)", 100),
         ]);
         let groups = GroupingEngine::new().classify(&processes);
@@ -517,8 +517,8 @@ mod tests {
     #[test]
     fn jvm_and_wsl_workloads() {
         let processes = HashMap::from([
-            dev(300, 1, "java", "/opt/jdk/bin/java", &["java", "-cp", "gradle-launcher.jar", "org.gradle.launcher.daemon.bootstrap.GradleDaemon"], None),
-            dev(301, 1, "java", "/opt/jdk/bin/java", &["java", "-jar", "app.jar"], None),
+            dev(300, 1, "java", "/usr/lib/jvm/jdk/bin/java", &["java", "-cp", "gradle-launcher.jar", "org.gradle.launcher.daemon.bootstrap.GradleDaemon"], None),
+            dev(301, 1, "java", "/usr/lib/jvm/jdk/bin/java", &["java", "-jar", "app.jar"], None),
             proc(302, "vmmemWSL", "", 4096),
             proc(303, "wsl.exe", "C:\\Program Files\\WSL\\wsl.exe", 10),
         ]);
@@ -533,8 +533,8 @@ mod tests {
     fn command_lines_are_only_matched_for_runtimes() {
         // `vim docker-compose.yml` is not Docker, and `java` is not JavaScript.
         let processes = HashMap::from([
-            dev(400, 1, "vim", "/opt/homebrew/bin/vim", &["vim", "docker-compose.yml"], None),
-            proc(401, "javascript-thing", "/opt/homebrew/bin/javascript-thing", 10),
+            dev(400, 1, "vim", "/usr/local/bin/vim", &["vim", "docker-compose.yml"], None),
+            proc(401, "javascript-thing", "/usr/local/bin/javascript-thing", 10),
         ]);
         let groups = GroupingEngine::new().classify(&processes);
         assert_eq!(group_of(&groups, 400), "vim");
@@ -549,10 +549,10 @@ mod tests {
             // Claude Code → zsh → rg: both join the session.
             dev(502, 1, "2.1.346", "/Users/me/.local/share/claude/versions/2.1.346", &[], Some("/Users/me/work/diskMon")),
             dev(503, 502, "zsh", "/bin/zsh", &[], None),
-            dev(504, 503, "rg", "/opt/homebrew/bin/rg", &[], None),
+            dev(504, 503, "rg", "/usr/local/bin/rg", &[], None),
             // A Terminal shell is not adopted: Terminal is an app bundle, not an adopting rule.
             proc(505, "Terminal", "/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", 10),
-            dev(506, 505, "htop", "/opt/homebrew/bin/htop", &[], None),
+            dev(506, 505, "htop", "/usr/local/bin/htop", &[], None),
             // A recognised child keeps its own group.
             dev(507, 502, "cargo", "/Users/me/.cargo/bin/cargo", &[], None),
         ]);
@@ -590,7 +590,7 @@ mod tests {
             // Next.js renames its process on Linux; its executable is still node.
             dev(804, 1, "next-server (v1", "/usr/bin/node", &["next-server (v15.1.0)"], Some("/home/me/shop")),
             // Named after a rule key, but not that tool.
-            proc(805, "codex", "/opt/tools/codex", 10),
+            proc(805, "codex", "/usr/local/tools/codex", 10),
         ]);
         let groups = GroupingEngine::new().classify(&processes);
         assert_eq!(group_of(&groups, 800), "Android Studio");
