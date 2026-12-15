@@ -2835,7 +2835,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "resource-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "resource-core",
@@ -2847,7 +2847,7 @@ dependencies = [
 
 [[package]]
 name = "resource-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -2859,7 +2859,7 @@ dependencies = [
 
 [[package]]
 name = "resource-platform"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "libc",
@@ -2871,7 +2871,7 @@ dependencies = [
 
 [[package]]
 name = "resource-store"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "dirs",
  "resource-core",
@@ -2884,7 +2884,7 @@ dependencies = [
 
 [[package]]
 name = "resource-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "dirs",

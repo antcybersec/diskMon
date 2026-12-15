@@ -20,7 +20,7 @@ export const Route = createFileRoute('/')({
   ] }), component: Index,
 });
 /** Latest desktop release; the download links below always serve the newest one. */
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const RELEASES = 'https://github.com/antcybersec/diskMon/releases/latest/download';
 /** Platform key for the pop-up that offers every download. */
 const ALL = 'Mac, Windows & Linux';

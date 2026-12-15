@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 # File::try_lock, which keeps a second recorder from writing the history database.
 rust-version = "1.89"
